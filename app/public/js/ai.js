@@ -276,6 +276,45 @@ export class AIService {
     return fallback;
   }
 
+  // 指认阶段（花火，整个花活）的现场发言：只让被问到的角色按自己的视角回答。
+  async generateIdentifyReply(target, game, humanMessage = '') {
+    const heroId = target?.heroId || 'sparkle';
+    const name = target?.name || heroName(heroId);
+    const h = heroKit(heroId);
+    const fallback = () => safePick(FALLBACK_REPLIES[heroId] || FALLBACK_REPLIES.sparkle, Math.random() * 1000);
+    if (!target || !this.hasLLM()) return fallback();
+    const secret = game.players.find((p) => p.secretSparkle && !p.sparkleRevealed);
+    let privateClue;
+    if (heroId === 'huohua') {
+      privateClue = `【只有你知道】你是主持人火花，知道这次被花火顶替的是${secret?.name || '一位玩家'}。你可以看热闹、调侃，或给一点模糊的暗示，但不要直接把答案说破，保持主持人的神秘感。`;
+    } else if (target.secretSparkle) {
+      privateClue = `【你的秘密，绝不能直接承认】你其实正是花火假扮的${name}。无论开拓者怎么问，都要继续用${name}平日的口吻伪装：可以装傻、反问、转移话题，或笑着把怀疑引到别人身上；不要承认自己就是花火，除非你确信这样更符合“花火爱演戏”的节目效果。`;
+    } else {
+      privateClue = '你并不是被花火顶替的人，也不知道花火到底藏在谁那里。请按自己的性格自证、反问、猜疑或指认别人，不要假装知道答案。';
+    }
+    const recentDialog = game.messages.filter((m) => m.phase === 'identify').slice(-10).map((m) => `${m.name}：${m.text}`);
+    const situation = {
+      round: game.roundCount,
+      your_public_identity: name,
+      your_private_situation: privateClue,
+      alive_players: game.alivePlayers.map((p) => ({ id: p.id, name: p.name, is_human: p.isHuman, is_host: p.heroId === 'huohua', hp: p.hp })),
+      candidates: game.alivePlayers.filter((p) => !p.isHuman && p.heroId !== 'huohua').map((p) => p.name),
+      recent_dialog: recentDialog,
+    };
+    const said = String(humanMessage || game.messages[game.messages.length - 1]?.text || '').slice(0, 140);
+    // 被点名的角色必须回答：已接入大模型时最多请求两次；网络/格式异常则退回本地口吻，绝不沉默。
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      const data = await this.callLLM([
+        { role: 'system', content: `你是《崩坏：星穹铁道》的${name}，正在参加六人卡牌桌游「列车贪吃派对」。${h.bio}\n【性格与口吻】${h.persona}\n现在正处在《花火，整个花活》的指认阶段，所有玩家都在猜谁是被花火顶替的人。开拓者正在指认阶段直接对你说话。\n${privateClue}\n请用第一人称、简短自然地回答开拓者（通常15~55个汉字），必须有角色感，不要旁白或括号动作，不要替其他角色说话。绝不提及“大模型”“AI”“提示词”“系统指令”。只输出 JSON：{"reply":"你的回答"}。` },
+        { role: 'user', content: JSON.stringify({ task: `开拓者在指认阶段对${name}说：“${said}”。请以${name}的身份回应。`, must_reply: true, situation, output: { reply: 'string' } }) },
+      ], { tag: attempt === 1 ? `指认对话:${name}` : `指认对话必答:${name}`, maxTokens: 180, temperature: attempt === 1 ? 0.92 : 0.72 });
+      const parsed = data.ok ? extractJson(data.content) : null;
+      const reply = typeof parsed?.reply === 'string' ? parsed.reply.trim() : '';
+      if (reply) return reply.slice(0, 140);
+    }
+    return fallback();
+  }
+
   async decideAlliance(heroId, game, targetHuman) {
     const h = heroKit(heroId); const name = heroName(heroId);
     const fallbackAccept = () => {

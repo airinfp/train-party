@@ -2,7 +2,8 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#14162e">
   <title>列车贪吃派对 · 本地复刻版</title>
   <link rel="icon" href="/assets/favicon.ico">
   <link rel="stylesheet" href="/styles.css">
@@ -94,11 +95,13 @@
     <header class="game-top">
       <div class="game-user"><b>开拓者</b><small>本地复刻版 · 种子 <span id="game-seed">—</span></small></div>
       <div class="game-top-actions">
+        <button class="pill-btn mobile-only" id="btn-mobile-chat" data-action="toggle-mobile-chat">聊天</button>
         <button class="pill-btn" data-action="open-rules">规则 / 图鉴</button>
         <button class="pill-btn" data-action="open-settings">AI 设置 <span id="game-ai-badge" class="badge-dot">本地</span></button>
         <button class="pill-btn danger" data-action="abandon-game">退出</button>
       </div>
     </header>
+    <div id="mobile-status" class="mobile-status mobile-only" aria-live="polite"><span class="ms-turn"></span><b class="ms-action"></b></div>
 
     <div class="game-layout">
       <div class="table-area" id="table-area">
@@ -169,6 +172,13 @@
   <div id="toast" class="toast hidden"></div>
   <div id="ai-thinking" class="ai-thinking hidden"><span class="spinner"></span><span id="ai-thinking-text">AI 正在思考…</span></div>
   <div id="seat-skill-tip" class="seat-skill-tip hidden" role="tooltip"></div>
+  <div class="mobile-rotate-gate" id="mobile-rotate-gate" role="dialog" aria-modal="true" aria-label="请横屏游玩">
+    <div class="rotate-phone" aria-hidden="true"><span></span></div>
+    <div class="rotate-copy">
+      <b>请横屏游玩</b>
+      <span>将手机旋转为横向，画面会自动适配</span>
+    </div>
+  </div>
 </div>
 <script type="module" src="/js/app.js"></script>
 </body>

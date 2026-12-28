@@ -1,0 +1,23 @@
+// 规则代价回归：星期日【开始吟唱】要求额外弃 1 张手牌时，人类必须自行选择要弃哪张，不再自动弃价值最低的牌。
+import { Game } from '../public/js/engine.js';
+import { localRespond } from '../public/js/bot.js';
+const bot = { respond: async (p, req, g) => localRespond(p, req, g) };
+const g = new Game({ aiHeroIds: ['firefly', 'danheng', 'silverwolf', 'kafka', 'march7th'], seed: 123, bot });
+const h = g.human;
+h.allianceId = null; h.allySkillId = null; g.rule = { type: 'eat', sourceId: 'A', round: 1 };
+const handBefore = h.hand.map((c) => c.uid);
+const promise = g.payRuleCost(h, { uid: 'played-card-not-in-hand', kind: 'eat' });
+const ask = g.pendingAsk;
+if (!ask || ask.type !== 'pay_discard' || ask.playerId !== 'C') throw new Error('没有向人类弹出额外弃牌选择');
+if (ask.options.length !== handBefore.length) throw new Error(`可选弃牌数 ${ask.options.length} ≠ 手牌数 ${handBefore.length}`);
+if (!ask.options.every((o) => handBefore.includes(o.cardId))) throw new Error('选项不是玩家真实手牌');
+const pick = ask.options[2];
+if (!pick?.cardId) throw new Error('缺少自选弃牌项');
+g.resolveAsk(pick);
+const ok = await promise;
+if (!ok) throw new Error('选择后支付代价失败');
+if (h.hand.some((c) => c.uid === pick.cardId)) throw new Error('被选中的牌仍在手中');
+if (h.hand.length !== handBefore.length - 1) throw new Error('手牌数未正确减少1张');
+if (!g.discard.some((c) => c.uid === pick.cardId)) throw new Error('被选中的牌未进入弃牌堆');
+if (!g.logs.some((l) => l.text.includes('额外弃置了【'))) throw new Error('未记录玩家自选弃掉的牌名');
+console.log(`OK：弹出自选弃牌 ${ask.options.length} 项，玩家选择【${ask.options.find((o) => o.cardId === pick.cardId).label}】，只弃掉所选那一张。`);

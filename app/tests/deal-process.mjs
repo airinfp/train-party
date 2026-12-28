@@ -1,0 +1,10 @@
+﻿import { chromium } from 'file:///C:/Users/airinfp/.dsh/profiles/desktop/node_modules/playwright-core/index.mjs';
+const browser=await chromium.launch({executablePath:'C:/Users/airinfp/AppData/Local/ms-playwright/chromium-1248/chrome-win64/chrome.exe',headless:true});
+const page=await browser.newPage({viewport:{width:1440,height:900}});const errs=[];page.on('pageerror',e=>errs.push(e.message));
+await page.goto('http://127.0.0.1:4173/?pace=0',{waitUntil:'networkidle'});await page.evaluate(()=>localStorage.clear());await page.reload({waitUntil:'networkidle'});await page.waitForTimeout(300);await page.locator('#btn-go-pick').click();await page.waitForTimeout(250);
+const t0=Date.now();await page.locator('#btn-start-game').click();await page.waitForSelector('#screen-game:not(.hidden)');
+const snap=async(label)=>console.log(label,Math.round((Date.now()-t0)),JSON.stringify(await page.evaluate(()=>{const a=window.__trainParty,g=a.game,d=a.dealing;return {dealing:!!d?.active,dealt:d?.dealt,deckLeft:d?.deckLeft,counts:d?.counts,turn:g?.turnCount,running:g?.running,handCards:document.querySelectorAll('#hand-cards .hand-card').length,deckBadge:document.querySelector('#deck-count')?.textContent,turnBadge:document.querySelector('#turn-badge')?.textContent,fly:document.querySelectorAll('.fx-deal-card').length};})));
+await page.waitForTimeout(90);await snap('early');
+await page.waitForTimeout(1000);await snap('mid');await page.screenshot({path:'train-party/shots/ui-15-dealing.png'});
+await page.waitForFunction(()=>!window.__trainParty.dealing,{timeout:8000});await snap('after');
+await page.waitForTimeout(700);await snap('started');console.log('ERRORS',JSON.stringify(errs));await browser.close();

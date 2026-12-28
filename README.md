@@ -1,6 +1,6 @@
-# 列车贪吃派对 · 本地复刻项目
+# 列车贪吃派对 · 本地复刻项目（v1.1.0）
 
-本地可玩的同人复刻版：规则引擎与 AI 对手逻辑自己实现，开始界面、选人界面、伙伴列表、图鉴、规则、对局响应条与美术尽量按官方前端与原始素材还原。
+本地可玩的同人复刻版：规则引擎与 AI 对手逻辑自己实现，开始界面、选人界面、伙伴列表、图鉴、规则、对局响应条与美术尽量按官方前端与原始素材还原。当前版本 **v1.1.0**，包含发牌动画、特殊吃与自选弃牌交互、独立手机横屏 UI、火花【花火，整个花活】指认阶段及指认阶段 LLM 现场发言。
 
 > 非官方产品，仅供本地学习和交流。对局规则本地运算；接入 OpenAI 兼容大模型后由模型扮演角色出牌、对话、回应搭伙，未配置 Key 时自动使用本地性格策略。
 
@@ -26,6 +26,11 @@ node server.mjs
 - **伙伴列表 / 图鉴 / 规则**：内容取自官方 locale 与实测录屏整理，12 位角色简介/技能/搭伙技、13 张牌完整字段、原版规则原文排版。
 - **官方风格开始界面与选人**：大厅使用官方公开页面 WebGL 主视觉纯净抓取和官方切图按钮；按官方响应式根字号公式排版，多种分辨率无错位。邀请伙伴使用官方高清头像原件，已邀槽位立绘不重叠。底图残留 UI 已清除。
 - **对局与出牌动画**：官方卡面飞行、光晕、落点、命中震动、伤害/回复跳字、【护】【萌混过关】【吃】响应小卡与「最终对决」横幅；修复牌在桌面上反复弹动的问题。
+- **开局发牌与自选交互**：开局牌背从牌堆按 A→B→C→D→E→F 四轮发出，发完才进入首回合；【挑•吃】【多•吃】命中后用牌桌内选择器自选目标与手牌，星期日规则与额外弃牌同样由玩家自选卡面。
+- **火花【花火，整个花活】指认阶段**：第 2 轮开始、首名角色行动前由主持人火花发起指认；人类先选候选人确认，随后展示票数与投票者，2.4 秒后揭露真身，猜中者各摸 2 张牌。
+- **指认阶段 LLM 现场发言**：仅在已启用大模型时，指认面板内出现「现场发言」对话框；可对火花或其他角色发言，回复按角色身份生成（主持人暗示、被顶替者伪装、普通候选只按场上信息猜测）。等待回复时仍可确认指认，迟到回复不会进入下一阶段。
+- **独立手机横屏 UI 与无强制全屏**：手机横屏使用真实 CSS 像素独立排版，聊天抽屉、手牌、技能与候选面板均适配；竖屏只显示手动旋转提示。电脑、触屏笔记本和手机都不会请求全屏或锁定方向。
+- **交互修复**：开局前调整妙妙盒在重新选牌后，确认 / 取消 / × 均可正常关闭并同步预览与本地存储；灰色与可出手牌使用固定点击命中区和稳定上浮，鼠标停在卡片下沿不再反复弹跳；AI 指认票不会投给候选列表之外的开拓者或主持人。
 
 详细功能、AI 设置与测试说明见 [`app/README.md`](app/README.md)；角色提示词见 [`docs/AI_PROMPTS.md`](docs/AI_PROMPTS.md)；规则取证与素材来源见 [`docs/RECORDING_AND_RULES.md`](docs/RECORDING_AND_RULES.md)。
 
@@ -54,19 +59,21 @@ train-party/
 
 ```powershell
 cd train-party\app
+node tests/sim.mjs 10
 node tests/rules.mjs
-node tests/cooldown.mjs
-node tests/cooldown-browser.mjs
-node tests/pacing.mjs
 node tests/deck-ratio.mjs
 node tests/march-transform.mjs
-node tests/decision-ui.mjs
-node tests/mention-chat.mjs
-node tests/start-ui.mjs
-node tests/sim.mjs 10
-node tests/features.mjs
+node tests/identification.mjs
+node tests/identify-ui.mjs
+node tests/identify-chat-ui.mjs
+node tests/pickbox-ui.mjs
+node tests/hover-stability.mjs
+node tests/no-forced-fullscreen.mjs
+node tests/mobile-landscape.mjs
+node tests/mobile-ui-layout.mjs
+node tests/special-eat-ui.mjs
+node tests/pay-discard-ui.mjs
 node tests/llm-mock.mjs
-node tests/viewports.mjs
 node tests/ui.mjs
 ```
 

@@ -318,9 +318,13 @@ export class Game {
       if (round > 1) {
         // 回合间钩子（由界面层安排 AI 之间自行搭伙）
         try { await this.hooks.onRoundStart?.(this, round); } catch (e) { console.warn('onRoundStart', e); }
-        if (!this.over) this.revealSparkleIfNeeded(round);
         if (!this.over) this.log(`第${round}轮开始。`, 'system');
         this.notify();
+        // 第2轮开始、首名角色行动前：进入火花【花火，整个花活】的指认阶段。
+        if (!this.over && round === 2 && this.players.some((p) => p.secretSparkle && !p.sparkleRevealed)) {
+          await this.runIdentification();
+        }
+        if (!this.over) this.revealSparkleIfNeeded(round);
       }
       const inRound = this.alivePlayers.map((p) => p.id);
       const unacted = new Set(inRound);
@@ -353,16 +357,79 @@ export class Game {
     try { await this.hooks.onGameEnd?.(this); } catch (e) { console.warn(e); }
   }
 
+  // 火花的指认阶段：除主持人火花外，每名存活玩家（包括被顶替者本人）各指认1次；
+  // 指认正确的玩家，在花火揭露身份后各摸2张牌。
+  async runIdentification() {
+    const secret = this.players.find((p) => p.secretSparkle && !p.sparkleRevealed);
+    if (!secret || this.over) return false;
+    const host = this.players.find((p) => p.heroId === 'huohua');
+    if (host) this.addMessage(host, '花火藏得够久了，让我们把她揪出来吧！', 'talk', { phase: 'identify' });
+    this.log('指认阶段开始：请选择花火扮演的玩家！', 'system');
+    const candidates = this.alivePlayers.filter((p) => !p.isHuman && p.heroId !== 'huohua');
+    const human = this.human;
+    let humanVote = null;
+    if (human?.alive && candidates.length) {
+      const choice = await this.ask(human, {
+        type: 'identify', prompt: '请选择花火扮演的玩家！', subtitle: '花火藏得够久了，让我们把她揪出来吧！',
+        candidates: candidates.map((p) => ({ id: p.id, name: p.name, heroId: p.heroId })),
+        options: candidates.map((p) => ({ type: 'identify', targetId: p.id, label: p.name })),
+      });
+      if (this.over) return false;
+      if (choice?.type === 'identify' && candidates.some((p) => p.id === choice.targetId)) humanVote = choice.targetId;
+    }
+    const voters = this.alivePlayers.filter((p) => p.heroId !== 'huohua');
+    const votes = [];
+    const addVote = (voter, targetId) => { if (voter && targetId) votes.push({ voterPlayerId: voter.id, targetPlayerId: targetId, correct: targetId === secret.id }); };
+    if (human?.alive) addVote(human, humanVote || this.randomChoose(candidates.filter((p) => p.id !== human.id))?.id);
+    for (const voter of voters) {
+      if (voter.isHuman) continue;
+      // 被顶替者自己也要伪装：不能投自己；其余 AI 也只能从指认候选（除自己和主持人火花外的非人类角色）里选。
+      const pool = candidates.filter((p) => p.id !== voter.id);
+      if (!pool.length) continue;
+      let target = null;
+      if (voter.id === secret.id) target = this.randomChoose(pool);
+      else {
+        // 普通AI根据场上表象怀疑：从没掉过小点心的角色更可疑，但仍保留猜错的可能。
+        let total = 0; const weighted = pool.map((p) => { let w = 1; if (p.secretSparkle && p.hp === p.maxHp) w += 1.4; else if (p.hp === p.maxHp) w += 0.5; if (p.id === human?.id) w += 0.15; total += w; return { p, w }; });
+        let roll = this.rng() * total; target = weighted[weighted.length - 1].p;
+        for (const it of weighted) { roll -= it.w; if (roll <= 0) { target = it.p; break; } }
+      }
+      if (target) addVote(voter, target.id);
+    }
+    // 展示所有指认结果（人形仍是伪装身份）。
+    for (const v of votes) {
+      const voter = this.byId[v.voterPlayerId], target = this.byId[v.targetPlayerId];
+      this.log(`${voter.name}指认${target.name}为花火，结果${v.correct ? '正确' : '错误'}。`, 'system');
+    }
+    const data = { requestId: `identify:${this.roundCount}`, secretId: secret.id, candidates: candidates.map((p) => p.id), votes };
+    this.hookState.sparkleVotes = votes;
+    this.identificationResult = data;
+    this.emit('identification', data);
+    // 真实玩家对局中让“大家的选择是…”停留片刻；纯逻辑自动模拟不等待。
+    if (!this.simulateHuman) await wait(2400);
+    else await Promise.resolve();
+    this.identificationResult = null;
+    this.notify();
+    return true;
+  }
+
   revealSparkleIfNeeded(round) {
     if (round < 2) return;
     const p = this.players.find((x) => x.secretSparkle && !x.sparkleRevealed);
     if (!p) return;
+    const maskedName = p.name; // 例如“归寂”：她原本顶替的身份
     p.sparkleRevealed = true;
     p.originalHeroId = p.heroId;
     p.heroId = 'sparkle'; p.name = '花火'; p.skillIds = ['sparkle.reveal_doll'];
     p.maxHp = 3; p.hp = Math.min(p.hp, 3);
-    this.log(`${p.name}揭露了真身：顶替别人的是【花火】！此前她不会失去小点心。`, 'reveal', { playerId: p.id });
+    this.log(`${maskedName}揭露身份为花火。`, 'reveal', { playerId: p.id });
     this.addMessage(p, '锵锵——惊喜揭晓！一直被蒙在鼓里的各位，有没有觉得这场游戏更有趣了一点？', 'talk');
+    const correctIds = [...new Set((this.hookState.sparkleVotes || []).filter((v) => v.correct && v.voterPlayerId !== p.id).map((v) => v.voterPlayerId))];
+    for (const vid of correctIds) {
+      const voter = this.byId[vid]; if (!voter?.alive) continue;
+      this.log(`${voter.name}指认正确，触发【花火，整个花活】摸2张牌。`, 'skill', { playerId: vid });
+      this.draw(voter, 2, '花火，整个花活');
+    }
     this.emit('reveal', { playerId: p.id });
   }
 
@@ -615,6 +682,22 @@ export class Game {
     if (!this.needsRulePayment(p, card)) return true;
     const candidates = p.hand.filter((c) => c.uid !== card.uid);
     if (!candidates.length) return false;
+    // 人类玩家：所有“需额外弃置 1 张手牌”的代价都由玩家自己点选，不自动替玩家弃牌。
+    if (p.isHuman && !this.simulateHuman) {
+      const usedName = CARD_DEFS[card.kind]?.name || cardName(card.kind);
+      const options = candidates.map((c) => ({ type: 'discard_cost', cardId: c.uid, kind: c.kind, label: `弃置【${cardName(c.kind)}】` }));
+      const choice = await this.ask(p, {
+        type: 'pay_discard', reason: 'rule', usedCardId: card.uid, usedKind: card.kind,
+        prompt: `受星期日【开始吟唱】影响，使用【${usedName}】需额外弃置 1 张手牌。请选择要弃置的手牌：`,
+        options,
+      });
+      const pay = choice?.cardId ? p.hand.find((c) => c.uid === choice.cardId) : null;
+      if (!pay) return false;
+      this.removeCardFromHand(p, pay); this.discard.push(pay);
+      this.log(`受星期日的规则影响，${p.name}额外弃置了【${cardName(pay.kind)}】。`, 'rule');
+      this.notify();
+      return true;
+    }
     candidates.sort((a, b) => this.cardValue(a) - this.cardValue(b));
     const pay = candidates[0];
     this.removeCardFromHand(p, pay); this.discard.push(pay);

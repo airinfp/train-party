@@ -31,14 +31,14 @@ const app = {
   selectedHeroes: [...DEFAULT_SELECTION], boxKinds: [...DEFAULT_BOX],
   ui: {
     modal: null, targetMode: null, discardSelected: [], discardAskId: null,
-    settingsTest: null, settingsTesting: false, pickBoxSelected: [...DEFAULT_BOX], rulesTab: 'rules', collectionHero: 'trailblazer', collectionCard: 'multi_eat',
+    settingsTest: null, settingsTesting: false, pickBoxSelected: [...DEFAULT_BOX], rulesTab: 'rules', collectionHero: 'trailblazer', collectionCard: 'multi_eat', identifyChoice: null, identifyAskId: null, identifyChat: null,
   },
-  allianceBusy: null, openingBusy: false, typing: new Set(), thinkingText: '', humanWin: false,
+  allianceBusy: null, openingBusy: false, dealing: null, dealPaceMs: 125, typing: new Set(), thinkingText: '', humanWin: false,
   chatDraft: '', toastTimer: null, cooldownTimer: null, resultShown: false,
   // 出牌动效队列（不阻塞游戏规则）
   fxGame: null, fxSeen: 0, fxQueue: [], fxPlaying: false, fxToken: 0, fxLastOrigin: null, fxEnabled: true,
   // AI 出牌节奏：默认约 4.4 秒一次；可用 ?pace=400 覆盖（便于自动化测试）
-  aiPlayPaceMs: 4400, aiPaceJitter: true, gameScale: 1,
+  aiPlayPaceMs: 4400, aiPaceJitter: true, gameScale: 1, mobileUi: false,
 };
 
 // ============================================================ 初始化 / 持久化
@@ -66,6 +66,7 @@ function showView(view) {
   for (const v of ['home', 'pick', 'game']) $('#screen-' + v).classList.toggle('hidden', v !== view);
   if (view !== 'game') { const db = $('#decision-bar'); if (db) { db.classList.add('hidden'); db.innerHTML = ''; } }
   if (view !== 'game') hideSeatSkillTip();
+  if (view !== 'game') { document.body.classList.remove('mobile-chat-open'); const mb = $('#btn-mobile-chat'); if (mb) mb.textContent = '聊天'; }
   layoutStage(view);
   renderAll();
 }
@@ -75,19 +76,38 @@ function layoutStage(view = app.view) {
 }
 function layoutStartChrome() {
   // 官方前端响应式根字号：1440×900 → 79.558px；1920×1080 → 100px；1366×768 → 71.111px。
-  const u = Math.min(window.innerWidth / 18.1, window.innerHeight / 10.8);
+  const { w, h } = viewportSize();
+  const u = Math.min(w / 18.1, h / 10.8);
   app.startRemPx = u;
   document.documentElement.style.fontSize = `${u}px`;
 }
 function layoutGameStage() {
   const stage = $('#game-stage'); if (!stage) return;
-  const scale = Math.min(window.innerWidth / 1440, window.innerHeight / 900);
+  const { w, h } = viewportSize();
+  if (app.mobileUi) { stage.style.transform = 'none'; app.gameScale = 1; return; }
+  const scale = Math.min(w / 1440, h / 900);
   stage.style.transform = `translate(-50%, -50%) scale(${scale})`;
   app.gameScale = scale;
 }
 function layoutAllStages() {
+  const { w, h } = viewportSize();
+  const mobile = isTouchDevice() && w > h && h <= 560;
+  app.mobileUi = mobile;
+  document.body.classList.toggle('mobile-ui', mobile);
+  if (!mobile) { document.body.classList.remove('mobile-chat-open'); const mb = $('#btn-mobile-chat'); if (mb) mb.textContent = '聊天'; }
   layoutStartChrome();
   layoutGameStage();
+}
+function viewportSize() {
+  const v = window.visualViewport;
+  return { w: Math.max(1, v?.width || window.innerWidth), h: Math.max(1, v?.height || window.innerHeight) };
+}
+function isTouchDevice() {
+  const mm = window.matchMedia;
+  if (!mm) return (navigator.maxTouchPoints || 0) > 0;
+  if (mm('(pointer: coarse)').matches) return true;
+  // 带触摸屏的笔记本/一体机通常主指针仍是鼠标（any-pointer: fine），不能当作纯触屏设备。
+  return !mm('(any-pointer: fine)').matches && (navigator.maxTouchPoints || 0) > 0;
 }
 function updateBadges() {
   const llm = app.ai?.hasLLM();
@@ -108,7 +128,8 @@ function updateTyping() {
   const el = $('#typing-line'); if (!el) return;
   const names = [...app.typing].map((id) => app.game?.byId[id]?.name || '角色');
   let s = '提示：输入 @角色名 点名发言；搭子随时可能背刺。';
-  if (app.openingBusy) s = '伙伴们正在入场，稍等片刻…';
+  if (app.dealing?.active) s = '正在发牌：每人 4 张，稍等片刻…';
+  else if (app.openingBusy) s = '伙伴们正在入场，稍等片刻…';
   else if (names.length) s = `${names.join('、')}正在输入…`;
   else if (app.allianceBusy) s = `等待${app.game?.byId[app.allianceBusy]?.name || '对方'}回应搭伙邀请…`;
   el.textContent = s;
@@ -177,6 +198,7 @@ function seatInner(g, p) {
   const hp = Array.from({ length: p.maxHp }, (_, i) => `<span class="cake-dot ${i < p.hp ? '' : 'lost'}"></span>`).join('');
   const bubble = latestBubble(g, p);
   const protectedMask = g.isDisguisedImmune(p) ? '<div class="seat-protected">??? 神秘保护</div>' : '';
+  const handCount = app.dealing?.active ? (app.dealing.counts[p.id] || 0) : p.hand.length;
   let allyBtn = '';
   if (!isMe && p.alive && !g.over) {
     allyBtn = `<button class="seat-ally-btn" data-action="invite-ally" data-target="${p.id}" title="${allied ? '查看搭伙' : '邀请对方搭伙（会先解除双方现有搭伙）'}">${allied ? '已搭伙' : '邀请搭伙'}</button>`;
@@ -184,7 +206,7 @@ function seatInner(g, p) {
   return `<div class="seat-inner">
     ${bubble && Date.now() - (g.messages[g.messages.length - 1]?.ts || 0) < 7500 ? `<div class="seat-bubble">${esc(bubble)}</div>` : ''}
     <div class="seat-name">${esc(p.name)}</div>
-    <div class="seat-hand" title="手牌数"><span class="mini-card"></span><b>${p.hand.length}</b></div>
+    <div class="seat-hand ${app.dealing?.active ? 'is-dealing' : ''}" title="手牌数"><span class="mini-card"></span><b>${handCount}</b></div>
     ${ribbon}${allyBtn}
     <div class="seat-portrait"><img src="${img}" class="${g.isDisguisedImmune(p) ? 'seat-hidden' : ''}" alt="${esc(p.name)}"></div>
     ${protectedMask}
@@ -193,20 +215,26 @@ function seatInner(g, p) {
 }
 function renderHand(g, ask) {
   const wrap = $('#hand-cards'); const p = g.human; if (!wrap) return;
+  const dealing = !!app.dealing?.active;
+  const shownHand = dealing ? p.hand.slice(0, app.dealing.counts.C || 0) : p.hand;
   const cooldown = g.playCooldownRemaining ? g.playCooldownRemaining() : 0;
   const playable = new Set(ask?.type === 'play' && cooldown <= 0 ? (ask.options || []).filter((o) => o.type === 'play').map((o) => o.cardId) : []);
   const tm = app.ui.targetMode;
-  if (!p.hand.length) { wrap.innerHTML = '<div class="hand-empty">手牌已经出完了——等待下一回合摸牌</div>'; }
+  if (!shownHand.length) { wrap.innerHTML = dealing ? '<div class="hand-empty dealing">正在发牌，手牌即将送达…</div>' : '<div class="hand-empty">手牌已经出完了——等待下一回合摸牌</div>'; }
   else {
-    const n = p.hand.length; const overlap = n >= 8 ? -36 : (n >= 7 ? -31 : (n >= 6 ? -27 : -21));
-    wrap.innerHTML = p.hand.map((c, i) => {
+    const n = shownHand.length;
+    const overlap = app.mobileUi ? (n >= 10 ? -26 : n >= 9 ? -22 : n >= 8 ? -18 : n >= 7 ? -17 : n >= 6 ? -15 : n >= 5 ? -14 : -12) : (n >= 8 ? -36 : (n >= 7 ? -31 : (n >= 6 ? -27 : -21)));
+    wrap.innerHTML = shownHand.map((c, i) => {
       const can = playable.has(c.uid); const sel = tm && tm.cardId === c.uid;
-      return `<div class="hand-card ${can ? 'playable' : ''} ${sel ? 'selected' : ''} ${can ? '' : 'dimmed'}" data-hand-uid="${c.uid}" style="margin-left:${i === 0 ? 0 : overlap}px" title="${esc(cardName(c.kind))}：${esc(CARD_DEFS[c.kind].desc)}">
-        <img src="/assets/cards/${c.kind}.png" alt="${esc(cardName(c.kind))}"><span class="card-zoom-name">${esc(cardName(c.kind))}</span></div>`;
+      const newDeal = dealing && app.dealing.humanNew && i === n - 1;
+      return `<div class="hand-card ${newDeal ? 'deal-in' : ''} ${can ? 'playable' : ''} ${sel ? 'selected' : ''} ${can || dealing ? '' : 'dimmed'}" data-hand-uid="${c.uid}" style="margin-left:${i === 0 ? 0 : overlap}px" title="${esc(cardName(c.kind))}：${esc(CARD_DEFS[c.kind].desc)}">
+        <div class="hand-card__body"><img src="/assets/cards/${c.kind}.png" alt="${esc(cardName(c.kind))}"><span class="card-zoom-name">${esc(cardName(c.kind))}</span></div></div>`;
     }).join('');
+    if (dealing) app.dealing.humanNew = false;
   }
   const hint = $('#hand-hint'); if (!hint) return;
-  if (tm) hint.innerHTML = `<span>正在选择【${esc(cardName(tm.kind))}】的目标… 点击高亮角色，或再次点击该牌取消</span>`;
+  if (dealing) hint.innerHTML = `<span class="dealing-hint">洗牌完成 · 正在按顺序发牌…</span>`;
+  else if (tm) hint.innerHTML = `<span>正在选择【${esc(cardName(tm.kind))}】的目标… 点击高亮角色，或再次点击该牌取消</span>`;
   else if (cooldown > 0 && (ask?.type === 'play' || g.current?.isHuman)) hint.innerHTML = `${ask?.type === 'play' ? '<button class="end-turn-btn" data-action="end-turn">结束出牌</button> ' : ''}<span class="cooldown-hint">出牌间隔中 · ${Math.ceil(cooldown / 1000)} 秒后可出下一张</span>`;
   else if (ask?.type === 'play') hint.innerHTML = `<button class="end-turn-btn" data-action="end-turn">结束出牌</button> <span>点击金色描边的手牌使用 · 通常每回合只能出 1 张【吃】类牌</span>`;
   else if (ask) hint.innerHTML = app.fxEnabled && (app.fxPlaying || app.fxQueue.length) ? `<span>出牌演出中…</span>` : `<span>请先在弹窗中完成响应或选择</span>`;
@@ -253,8 +281,9 @@ function scheduleCooldownTick(g) {
 }
 function renderGame() {
   const g = app.game; if (!g || app.view !== 'game') { renderModal(); return; }
+  const dealing = !!app.dealing?.active;
   $('#game-seed').textContent = g.seed.toString(16).toUpperCase().padStart(8, '0');
-  $('#deck-count').textContent = g.deck.length;
+  $('#deck-count').textContent = dealing ? app.dealing.deckLeft : g.deck.length;
   const ask = g.pendingAsk && g.pendingAsk.playerId === 'C' ? g.pendingAsk : null;
   // 目标选择状态校验
   if (app.ui.targetMode) {
@@ -263,11 +292,14 @@ function renderGame() {
     else tm.options = ask.options.filter((o) => o.cardId === tm.cardId);
   }
   const tm = app.ui.targetMode;
+  const multiState = ask?.type === 'multi_extra' && app.ui.decision?.askId === ask.requestId && app.ui.decision?.open ? app.ui.decision : null;
+  const multiTargetIds = new Set(multiState ? (ask.options || []).filter((o) => o.type === 'multi' && o.cardId === multiState.cardUid).map((o) => o.targetId) : []);
 
   // 回合提示
   const tb = $('#turn-badge');
   const cooldown = g.playCooldownRemaining ? g.playCooldownRemaining() : 0;
-  if (g.over) { tb.textContent = '对局结束'; tb.className = 'turn-badge'; }
+  if (dealing) { tb.textContent = `正在发牌 · ${app.dealing.dealt}/24`; tb.className = 'turn-badge dealing'; }
+  else if (g.over) { tb.textContent = '对局结束'; tb.className = 'turn-badge'; }
   else if (g.current) { tb.textContent = g.current.isHuman ? (cooldown > 0 ? `出牌间隔中 · ${Math.ceil(cooldown / 1000)} 秒` : '轮到你的回合了') : `轮到${g.current.name}的回合了`; tb.className = 'turn-badge' + (g.current.isHuman ? ' mine' : ''); }
   else { tb.textContent = '准备开局…'; tb.className = 'turn-badge'; }
   const rb = $('#rule-badge');
@@ -277,7 +309,7 @@ function renderGame() {
   for (const p of g.players) {
     const el = document.querySelector(`.seat[data-seat="${p.id}"]`); if (!el) continue;
     const partner = g.partnerOf(g.human);
-    el.className = 'seat seat-' + p.id + (p.id === 'C' ? ' seat-human' : '') + (g.currentId === p.id && !g.over ? ' is-current' : '') + (!p.alive ? ' eliminated' : '') + (partner && partner.id === p.id ? ' ally-mine' : '') + (tm && tm.options.some((o) => o.targetId === p.id) ? ' targetable' : '');
+    el.className = 'seat seat-' + p.id + (p.id === 'C' ? ' seat-human' : '') + (g.currentId === p.id && !g.over ? ' is-current' : '') + (!p.alive ? ' eliminated' : '') + (partner && partner.id === p.id ? ' ally-mine' : '') + ((tm && tm.options.some((o) => o.targetId === p.id)) || multiTargetIds.has(p.id) ? ' targetable' : '') + (multiTargetIds.has(p.id) && multiState?.targetId === p.id ? ' selected-target' : '');
     el.dataset.seatClick = p.id;
     el.innerHTML = seatInner(g, p);
   }
@@ -297,7 +329,8 @@ function renderGame() {
   }
   const banner = $('#table-banner');
   let bannerText = '', choice = false;
-  if (tm) { bannerText = `请点击目标角色 —— 【${cardName(tm.kind)}】`; choice = true; }
+  if (dealing) bannerText = `正在发牌：依次为 6 位角色各发 4 张起手牌（${app.dealing.dealt}/24）`;
+  else if (tm) { bannerText = `请点击目标角色 —— 【${cardName(tm.kind)}】`; choice = true; }
   else if (ask?.type === 'play') { bannerText = '轮到你了：选择一张手牌使用，或结束出牌阶段'; choice = true; }
   else if (ask) { bannerText = ask.prompt; choice = true; }
   else if (g.over) bannerText = '对局结束';
@@ -307,6 +340,17 @@ function renderGame() {
   banner.innerHTML = bannerText ? `<span>${esc(bannerText)}</span>${tm ? '<button class="banner-cancel" data-action="cancel-target">取消</button>' : ''}` : '';
   const lastLine = [...g.logs].reverse().find((l) => !l.message && l.kind !== 'talk' && l.kind !== 'turn');
   $('#table-log-line').textContent = lastLine ? lastLine.text : '';
+  const ms = $('#mobile-status');
+  if (ms) {
+    const mt = ms.querySelector('.ms-turn'), ma = ms.querySelector('.ms-action');
+    if (dealing) { mt.textContent = '发牌中'; ma.textContent = bannerText; }
+    else {
+      mt.textContent = g.over ? '对局结束' : (g.current?.isHuman ? '你的回合' : (g.current ? `${g.current.name}的回合` : '准备'));
+      let action = bannerText || tb.textContent;
+      if (g.rule && !ask) action += ` · ${rb.textContent}`;
+      ma.textContent = action;
+    }
+  }
 
   renderHand(g, ask);
   // 妙妙盒 / 搭伙技按钮
@@ -327,7 +371,8 @@ function renderGame() {
 function hideSeatSkillTip() { const el = $('#seat-skill-tip'); if (el) el.classList.add('hidden'); }
 function showSeatSkillTip(seatEl) {
   const tip = $('#seat-skill-tip'), g = app.game;
-  if (!tip || !g || app.view !== 'game' || !seatEl) return;
+  // 正在选牌目标（含手机触屏点目标）时绝不弹技能介绍，避免挡住目标选择。
+  if (!tip || !g || app.view !== 'game' || !seatEl || isChoosingTarget() || g.over) { hideSeatSkillTip(); return; }
   const p = g.byId[seatEl.dataset.seatClick]; if (!p) return;
   const official = OFFICIAL_COLLECTION.heroes.find((h) => h.id === p.heroId);
   const hero = HEROES[p.heroId];
@@ -560,6 +605,70 @@ async function drainFx() {
 }
 
 // ============================================================ 弹层
+function identifyModalHtml(ask, g) {
+  if (app.ui.identifyAskId !== ask.requestId) { app.ui.identifyAskId = ask.requestId; app.ui.identifyChoice = null; }
+  const opts = ask.options || [], pick = app.ui.identifyChoice;
+  const chosen = opts.find((o) => o.targetId === pick);
+  const chatHtml = identifyChatHtml(g, ask);
+  return `<div class="identify-stage${chatHtml ? ' has-chat' : ''}">
+    <div class="identify-head"><div class="identify-mask"><img src="/assets/heroes/sparkle.png" alt="花火"></div><div><h2>${esc(ask.prompt || '请选择花火扮演的玩家！')}</h2><p>${esc(ask.subtitle || '花火藏得够久了，让我们把她揪出来吧！')}</p></div></div>
+    <div class="identify-rule"><span>每人限指认 1 次</span><span>猜对的玩家将在花火揭露身份后各摸 2 张牌</span></div>
+    <div class="identify-candidates" role="radiogroup" aria-label="花火候选人">${opts.map((o) => {
+      const p = g.byId[o.targetId]; if (!p) return '';
+      const sel = o.targetId === pick;
+      return `<button type="button" class="identify-candidate ${sel ? 'is-selected' : ''}" data-action="identify-pick" data-target="${o.targetId}" role="radio" aria-checked="${sel}" aria-label="${esc(p.name)}"><span class="identify-portrait"><img src="/assets/heroes/${p.heroId}.png" alt=""></span><b>${esc(p.name)}</b><i class="identify-check">✓</i></button>`;
+    }).join('')}</div>
+    ${chatHtml}
+    <div class="identify-foot"><span class="identify-picked">${chosen ? `你怀疑的是：<b>${esc(g.byId[chosen.targetId]?.name || '')}</b>` : '点击角色头像，选出你认为被花火顶替的玩家'}</span><button type="button" class="decision-button decision-button--confirm identify-confirm-btn" data-action="identify-confirm" ${chosen ? '' : 'disabled'}><span>确认指认</span></button></div>
+  </div>`;
+}
+function ensureIdentifyChatState(ask, g) {
+  let st = app.ui.identifyChat;
+  const targets = g.alivePlayers.filter((p) => !p.isHuman);
+  const preferred = targets.find((p) => p.heroId === 'huohua') || targets[0] || null;
+  if (!st || st.askId !== ask.requestId) st = app.ui.identifyChat = { askId: ask.requestId, targetId: preferred?.id || null, draft: '', sending: false };
+  if (!targets.some((p) => p.id === st.targetId)) st.targetId = preferred?.id || null;
+  return st;
+}
+function identifyChatHtml(g, ask) {
+  if (!app.ai?.hasLLM()) return '';
+  const st = ensureIdentifyChatState(ask, g);
+  const targets = g.alivePlayers.filter((p) => !p.isHuman);
+  const target = g.byId[st.targetId];
+  if (!target) return '';
+  const thread = g.messages.filter((m) => m.phase === 'identify').slice(-24);
+  const msgHtml = (m) => {
+    const mine = m.speakerId === 'C';
+    const p = g.byId[m.speakerId];
+    const img = mine ? '/assets/heroes/trailblazer_female.png' : `/assets/heroes/${p?.heroId || 'sparkle'}.png`;
+    return `<div class="identify-chat-msg ${mine ? 'mine' : ''}"><img src="${img}" alt=""><div class="identify-chat-bubble"><small>${esc(m.name)}</small><span>${esc(m.text)}</span></div></div>`;
+  };
+  const typingHtml = st.sending ? `<div class="identify-chat-msg typing"><img src="/assets/heroes/${target.heroId}.png" alt=""><div class="identify-chat-bubble"><small>${esc(target.name)}</small><span>正在思考…</span></div></div>` : '';
+  return `<section class="identify-chat" aria-label="指认阶段与大模型对话">
+    <div class="identify-chat-head"><b>✦ 现场发言</b><span class="identify-chat-badge">LLM 已接入</span><small>可以直接问他们</small></div>
+    <div class="identify-chat-targets" role="group" aria-label="选择对话对象"><span>对谁说</span>${targets.map((p) => `<button type="button" class="identify-chat-target ${p.id === target.id ? 'is-active' : ''}" data-action="identify-chat-target" data-target="${p.id}" aria-pressed="${p.id === target.id}" ${st.sending ? 'disabled' : ''}><img src="/assets/heroes/${p.heroId}.png" alt=""><span>${esc(p.name)}</span></button>`).join('')}</div>
+    <div class="identify-chat-thread" id="identify-chat-thread" role="log" aria-live="polite">${thread.map(msgHtml).join('')}${typingHtml}</div>
+    <div class="identify-chat-composer">
+      <input id="identify-chat-input" type="text" maxlength="140" autocomplete="off" spellcheck="false" placeholder="对${esc(target.name)}说点什么…" aria-label="对${esc(target.name)}发言" value="${esc(st.draft)}" ${st.sending ? 'disabled' : ''}>
+      <button type="button" class="identify-chat-send" data-action="identify-chat-send" ${st.sending || !st.draft.trim() ? 'disabled' : ''}>${st.sending ? '等待回复' : '发送'}</button>
+    </div>
+  </section>`;
+}
+function identificationResultHtml(g) {
+  const r = g.identificationResult; if (!r) return '';
+  const portrait = (p) => `/assets/heroes/${!p || p.heroId === 'trailblazer' ? 'trailblazer_female' : p.heroId}.png`;
+  const byTarget = new Map();
+  for (const v of r.votes || []) { if (!byTarget.has(v.targetPlayerId)) byTarget.set(v.targetPlayerId, []); byTarget.get(v.targetPlayerId).push(v); }
+  const ids = [...new Set([...r.votes.map((v) => v.targetPlayerId), ...r.candidates])].sort((a, b) => (byTarget.get(b)?.length || 0) - (byTarget.get(a)?.length || 0));
+  return `<div class="identify-result-stage">
+    <div class="identify-result-title"><span class="identify-result-mask"><img src="/assets/heroes/sparkle.png" alt=""></span><div><h2>大家的选择是...</h2><p>票数最多的就是真正的花火吗？</p></div></div>
+    <div class="identify-result-grid">${ids.map((id) => {
+      const p = g.byId[id]; if (!p) return ''; const vs = byTarget.get(id) || [];
+      return `<div class="identify-result-card ${vs.length ? 'has-votes' : ''}"><div class="irc-top"><img src="${portrait(p)}" alt=""><div><b>${esc(p.name)}</b><strong>${vs.length} 票</strong></div></div><div class="irc-voters">${vs.length ? vs.map((v) => `<span>${esc(g.byId[v.voterPlayerId]?.name || '')}</span>`).join('') : '<span class="none">无人指认</span>'}</div></div>`;
+    }).join('')}</div>
+    <div class="identify-result-hint">花火即将揭露真身…</div>
+  </div>`;
+}
 function rulesModalHtml() {
   const tab = app.ui.modal?.tab || 'rules';
   const H = OFFICIAL_COLLECTION.heroes, C = OFFICIAL_COLLECTION.cards;
@@ -727,8 +836,13 @@ function askModalHtml(ask, g) {
     <div class="modal-body"><p class="modal-prompt">${esc(ask.prompt || '')}</p><div>${opts}</div></div>`;
 }
 // ============================================================ 原版式响应条：不弹全屏遮罩，在牌桌上直接“不出 / 出”，多张可用响应牌时在条内选小卡
-const BAR_ASKS = new Set(['guard', 'guard_respond', 'eat_respond', 'negate', 'duel_eat', 'aid']);
+const BAR_ASKS = new Set(['guard', 'guard_respond', 'eat_respond', 'negate', 'duel_eat', 'aid', 'selective', 'multi_extra', 'pay_discard']);
 const isDecisionAsk = (ask) => !!ask && ask.playerId === 'C' && BAR_ASKS.has(ask.type);
+function isChoosingTarget() {
+  if (app.ui.targetMode) return true;
+  const ask = app.game?.pendingAsk;
+  return !!(ask?.type === 'multi_extra' && ask.playerId === 'C' && app.ui.decision?.askId === ask.requestId && app.ui.decision?.open);
+}
 function decisionPromptOf(ask, g) {
   const p = ask.prompt || '';
   if (ask.type === 'guard') {
@@ -755,6 +869,68 @@ function renderDecisionBar(g = app.game) {
   if (!g || app.game !== g || app.view !== 'game' || g.over || !isDecisionAsk(ask) || app.ui.modal || waitingFx) {
     bar.classList.add('hidden'); bar.innerHTML = ''; return;
   }
+  // 星期日【开始吟唱】等“需额外弃 1 张手牌”的代价：由玩家在决策条里亲自点选要弃的牌。
+  if (ask.type === 'pay_discard') {
+    const opts = ask.options || [];
+    bar.innerHTML = `<div class="decision-prompt cost-prompt"><span>${esc(ask.prompt || '请选择要弃置的手牌')}</span></div>
+      <div class="pay-discard-panel">
+        <div class="pay-discard-cards">${opts.map((o) => `<button type="button" class="pay-discard-choice option-btn" data-action="decision-pay-card" data-uid="${o.cardId}" title="弃置【${esc(cardName(o.kind))}】" aria-label="弃置【${esc(cardName(o.kind))}】"><span class="pay-card-art"><img src="/assets/cards/${o.kind}.png" alt=""></span><b>${esc(cardName(o.kind))}</b></button>`).join('')}</div>
+        <small>必须额外弃置 1 张手牌 · 点击卡面选择要弃掉的牌</small>
+      </div>`;
+    bar.classList.remove('hidden'); return;
+  }
+  // 挑•吃命中后：官方式二选一决策条（蓝按钮 / 金按钮），不再弹通用深色框。
+  if (ask.type === 'selective') {
+    const short = (o) => {
+      let s = String(o.label || '');
+      if (o.type === 'damage') s = s.replace('小点心', '');
+      if (o.type === 'discard') s = s.replace('随机', '');
+      return s;
+    };
+    const opts = ask.options || [];
+    bar.innerHTML = `<div class="decision-prompt"><span>${esc(ask.prompt || '')}</span></div>
+      <div class="decision-buttons selective-buttons">${opts.map((o, i) => `<button type="button" class="decision-button decision-button--choice option-btn ${i === 0 ? 'decision-button--cancel' : 'decision-button--confirm'}" data-action="decision-pick" data-option-index="${i}"><span>${esc(short(o))}</span></button>`).join('')}</div>`;
+    bar.classList.remove('hidden'); return;
+  }
+  // 多•吃追加：官方式分步选择器——先在决策条里选要弃的手牌、再选追加目标（桌面也可直接点高亮座位）。
+  if (ask.type === 'multi_extra') {
+    let st = app.ui.decision;
+    if (!st || st.askId !== ask.requestId) st = app.ui.decision = { askId: ask.requestId, open: false, cardUid: null, targetId: null };
+    const options = (ask.options || []).map((o, i) => ({ o, i }));
+    const pass = options.find(({ o }) => o.type === 'pass');
+    const avail = options.filter(({ o }) => o.type === 'multi');
+    const cards = [];
+    for (const { o } of avail) if (!cards.some((c) => c.uid === o.cardId)) cards.push({ uid: o.cardId, card: g.human.hand.find((c) => c.uid === o.cardId) });
+    if (!st.open) {
+      bar.innerHTML = `<div class="decision-prompt"><span>${esc(ask.prompt || '')}</span></div>
+        <div class="decision-buttons">
+          <button type="button" class="decision-button decision-button--cancel option-btn pass" data-action="decision-pass"><span>不追加</span></button>
+          <button type="button" class="decision-button decision-button--confirm option-btn" data-action="decision-confirm" ${avail.length ? '' : 'disabled'}><span>追加</span></button>
+        </div>`;
+      bar.classList.remove('hidden'); return;
+    }
+    if (cards.length && !cards.some((c) => c.uid === st.cardUid)) st.cardUid = cards[0].uid;
+    const targetOpts = avail.filter(({ o }) => o.cardId === st.cardUid);
+    if (!targetOpts.some(({ o }) => o.targetId === st.targetId)) st.targetId = targetOpts[0]?.o.targetId || null;
+    const cardButtons = cards.map(({ uid, card }) => {
+      const k = card?.kind; const label = k ? cardName(k) : '手牌';
+      return k ? `<button type="button" class="choice-card ${uid === st.cardUid ? 'is-active' : ''}" data-action="decision-pick-card" data-uid="${uid}" title="弃置【${esc(label)}】" aria-label="弃置【${esc(label)}】" aria-pressed="${uid === st.cardUid}"><img class="choice-card__img" src="/assets/cards/${k}.png" alt=""></button>` : '';
+    }).join('');
+    const seen = new Set(); const targetButtons = targetOpts.map(({ o }) => o.targetId).filter((tid) => { if (seen.has(tid)) return false; seen.add(tid); return true; }).map((tid) => {
+      const p = g.byId[tid]; if (!p) return '';
+      return `<button type="button" class="multi-target-chip ${tid === st.targetId ? 'is-active' : ''}" data-action="decision-pick-target" data-target="${tid}" aria-pressed="${tid === st.targetId}"><img src="/assets/heroes/${p.heroId === 'trailblazer' ? 'trailblazer_female' : p.heroId}.png" alt=""><span>${esc(p.name)}</span></button>`;
+    }).join('');
+    bar.innerHTML = `<div class="decision-prompt"><span>${esc(ask.prompt || '')}</span></div>
+      <div class="multi-selector">
+        <div class="multi-row"><label>弃置 1 张手牌</label><div class="respond__choices multi-card-choices">${cardButtons || '<span class="multi-empty">没有可弃置的手牌</span>'}</div></div>
+        <div class="multi-row"><label>追加目标</label><div class="multi-targets">${targetButtons || '<span class="multi-empty">没有可选目标</span>'}</div></div>
+      </div>
+      <div class="decision-buttons">
+        <button type="button" class="decision-button decision-button--cancel option-btn pass" data-action="decision-pass"><span>不追加</span></button>
+        <button type="button" class="decision-button decision-button--confirm option-btn" data-action="decision-confirm" ${st.cardUid && st.targetId ? '' : 'disabled'}><span>追加攻击</span></button>
+      </div>`;
+    bar.classList.remove('hidden'); return;
+  }
   let st = app.ui.decision;
   if (!st || st.askId !== ask.requestId) { st = app.ui.decision = { askId: ask.requestId, open: false, optIndex: null }; }
   const indexed = (ask.options || []).map((o, i) => ({ o, i }));
@@ -779,7 +955,7 @@ function renderDecisionBar(g = app.game) {
 function renderModal() {
   const layer = $('#modal-layer'), card = $('#modal-card'); if (!layer || !card) return;
   const g = app.game; const m = app.ui.modal;
-  let html = '', narrow = false, wide = false;
+  let html = '', narrow = false, wide = false, identify = false;
   if (m) {
     if (m.type === 'rules') { html = rulesModalHtml(); wide = true; }
     else if (m.type === 'settings') html = settingsModalHtml();
@@ -791,6 +967,10 @@ function renderModal() {
       html = `<div class="modal-head"><h2>退出当前对局？</h2><button class="modal-close" data-action="close-modal">×</button></div><div class="modal-body"><p class="modal-prompt">本局进度不会保留。你可以回到大厅，调整伙伴或 AI 设置后再开一局。</p></div><div class="modal-foot"><button class="btn" data-action="close-modal">继续对局</button><button class="btn danger" data-action="confirm-abandon">确认退出</button></div>`;
       narrow = true;
     }
+  } else if (g && app.view === 'game' && g.pendingAsk?.playerId === 'C' && g.pendingAsk.type === 'identify') {
+    html = identifyModalHtml(g.pendingAsk, g); identify = true;
+  } else if (g && app.view === 'game' && g.identificationResult) {
+    html = identificationResultHtml(g); identify = true;
   } else if (g && app.view === 'game' && g.pendingAsk && g.pendingAsk.playerId === 'C' && g.pendingAsk.type !== 'play' && !isDecisionAsk(g.pendingAsk)) {
     // 让“出牌 → 命中/回复”的动画先完整落地，再弹出响应窗口；否则全屏遮罩会挡住动画
     if (app.fxEnabled && (app.fxPlaying || app.fxQueue.length)) { layer.classList.add('hidden'); card.innerHTML = ''; return; }
@@ -798,8 +978,9 @@ function renderModal() {
   }
   if (!html) { layer.classList.add('hidden'); card.innerHTML = ''; renderDecisionBar(g); return; }
   layer.classList.remove('hidden');
-  card.className = 'modal-card' + (narrow ? ' narrow' : '') + (wide ? ' wide' : '') + (m?.type === 'rules' ? ' official-collection' : '');
+  card.className = 'modal-card' + (narrow ? ' narrow' : '') + (wide ? ' wide' : '') + (m?.type === 'rules' ? ' official-collection' : '') + (identify ? ' identify-modal' : '');
   card.innerHTML = html;
+  const chatThread = $('#identify-chat-thread'); if (chatThread) chatThread.scrollTop = chatThread.scrollHeight;
   renderDecisionBar(g);
 }
 
@@ -853,10 +1034,11 @@ function onHandCardClick(uid) {
   const card = g.human.hand.find((c) => c.uid === uid);
   if (!card) return;
   if (!options.length) { toast(explainUnplayable(g, card)); return; }
-  const cel = document.querySelector(`.hand-card[data-hand-uid="${uid}"]`);
+  const cel = document.querySelector(`.hand-card[data-hand-uid="${uid}"] .hand-card__body`) || document.querySelector(`.hand-card[data-hand-uid="${uid}"]`);
   if (cel) { const r = cel.getBoundingClientRect(); app.fxLastOrigin = { x: r.left + r.width / 2, y: r.top + r.height / 2, fromBox: false, ts: Date.now() }; }
   if (app.ui.targetMode && app.ui.targetMode.cardId === uid) { app.ui.targetMode = null; renderGame(); return; }
   if (options.length === 1) { app.ui.targetMode = null; g.resolveAsk(options[0]); return; }
+  hideSeatSkillTip();
   app.ui.targetMode = { cardId: uid, kind: card.kind, requestId: ask.requestId, options, fromBox: false };
   renderGame();
 }
@@ -872,7 +1054,15 @@ function explainUnplayable(g, card) {
 function onSeatClick(seatId) {
   const g = app.game; const tm = app.ui.targetMode;
   if (!g) return;
+  const pending = findPendingHuman(), dst = app.ui.decision;
+  if (pending?.type === 'multi_extra' && dst?.askId === pending.requestId && dst.open) {
+    hideSeatSkillTip();
+    const opt = (pending.options || []).find((o) => o.type === 'multi' && o.cardId === dst.cardUid && o.targetId === seatId);
+    if (opt) { dst.targetId = seatId; renderGame(); }
+    return;
+  }
   if (tm) {
+    hideSeatSkillTip();
     const opt = tm.options.find((o) => o.targetId === seatId);
     const ask = findPendingHuman();
     if (!opt || !ask || ask.requestId !== tm.requestId) { app.ui.targetMode = null; renderGame(); return; }
@@ -903,6 +1093,7 @@ function onBoxCardClick(uid) {
   if (cel) { const r = cel.getBoundingClientRect(); app.fxLastOrigin = { x: r.left + r.width / 2, y: r.top + r.height / 2, fromBox: true, ts: Date.now() }; }
   app.ui.modal = null;
   if (options.length === 1) { app.ui.targetMode = null; g.resolveAsk(options[0]); return; }
+  hideSeatSkillTip();
   app.ui.targetMode = { cardId: uid, kind: card.kind, requestId: ask.requestId, options, fromBox: true };
   renderGame();
 }
@@ -1060,6 +1251,35 @@ async function sendChat(presetText = null) {
   if (app.game === g) { updateTyping(); updateThinking(); }
 }
 
+// 指认阶段的现场发言：只有接入 LLM 时显示；回复只属于当前指认阶段，不推进对局。
+async function sendIdentifyChat() {
+  const g = app.game, ask = g?.pendingAsk;
+  if (!g || !ask || ask.type !== 'identify' || ask.playerId !== 'C' || !app.ai?.hasLLM()) return;
+  const st = ensureIdentifyChatState(ask, g);
+  if (st.sending) return;
+  const target = g.byId[st.targetId]; if (!target) return;
+  const input = $('#identify-chat-input');
+  const text = String(input?.value ?? st.draft).trim().slice(0, 140);
+  if (!text) return;
+  const refocus = !app.mobileUi || document.activeElement?.id === 'identify-chat-input';
+  st.draft = ''; st.sending = true;
+  g.addMessage('C', text, 'chat', { phase: 'identify' });
+  app.typing.add(target.id); updateTyping();
+  let reply = '';
+  try { reply = await app.ai.generateIdentifyReply(target, g, text); } catch (e) { reply = ''; }
+  app.typing.delete(target.id);
+  if (app.game !== g || g.pendingAsk?.requestId !== ask.requestId || app.ui.identifyChat !== st) { updateTyping(); updateThinking(); return; }
+  if (!reply) reply = (FALLBACK_REPLIES[target.heroId] || FALLBACK_REPLIES.sparkle)[Math.floor(Math.random() * 3)];
+  st.sending = false;
+  updateTyping(); updateThinking();
+  g.addMessage(target, reply, 'talk', { phase: 'identify' });
+  if (refocus) requestAnimationFrame(() => {
+    if (app.game !== g || app.ui.identifyChat !== st || g.pendingAsk?.requestId !== ask.requestId) return;
+    const el = $('#identify-chat-input'); if (!el || el.disabled) return;
+    el.focus(); const n = el.value.length; try { el.setSelectionRange(n, n); } catch {}
+  });
+}
+
 // ============================================================ 开始 / 结束 / 重开
 function killCurrentGame() {
   const g = app.game; if (!g) return;
@@ -1067,7 +1287,7 @@ function killCurrentGame() {
   app.token++;
   try { if (g.pendingAsk) { const pa = g.pendingAsk; g.pendingAsk = null; pa.resolve({ type: 'end' }); } } catch {}
   g.over = true; g.running = false;
-  app.game = null; app.thinkingText = ''; app.typing.clear(); app.allianceBusy = null; app.openingBusy = false; app.ui.targetMode = null; app.ui.modal = null;
+  app.game = null; app.thinkingText = ''; app.typing.clear(); app.allianceBusy = null; app.openingBusy = false; app.dealing = null; app.ui.targetMode = null; app.ui.modal = null; app.ui.identifyChat = null;
 }
 const bot = {
   async respond(p, req, g) {
@@ -1096,6 +1316,47 @@ const bot = {
     return localRespond(p, req, g);
   },
 };
+// 开局发牌过程：牌背从牌堆依次飞向 A→B→C→D→E→F，共 4 轮 24 张；发完前不启动首回合。
+function spawnDealCard(seatId, token, index) {
+  const layer = $('#fx-layer'), deckEl = $('.deck-badge'); if (!layer || !deckEl) return;
+  const target = seatCenter(seatId), dr = deckEl.getBoundingClientRect(); if (!target) return;
+  const sx = dr.left + dr.width / 2, sy = dr.top + dr.height / 2, tx = target.x, ty = target.y;
+  const dx = tx - sx, dy = ty - sy, dist = Math.hypot(dx, dy);
+  const mx = sx + dx * 0.52, my = sy + dy * 0.52 - Math.min(105, dist * 0.17 + 26);
+  const w = 46, h = 66, rot = (index % 2 ? 1 : -1) * (8 + (index % 3) * 3);
+  const img = document.createElement('img'); img.className = 'fx-deal-card'; img.src = '/assets/ui/card_back.png'; img.alt = ''; img.draggable = false;
+  layer.appendChild(img);
+  const at = (x, y, s, r, extra = 0) => `translate(${x - w / 2}px, ${y - h / 2 - extra}px) scale(${s}) rotate(${r}deg)`;
+  img.animate([
+    { transform: at(sx, sy, 0.34, -rot - 12), opacity: 0.25, filter: 'brightness(1.35)' },
+    { transform: at(mx, my, 1.08, rot), opacity: 1, offset: 0.52, filter: 'brightness(1.15)' },
+    { transform: at(tx, ty, 0.86, 0), opacity: 1, offset: 0.92, filter: 'brightness(1)' },
+    { transform: at(tx, ty, 0.72, 0, 3), opacity: 0, filter: 'brightness(1)' },
+  ], { duration: 330, easing: 'cubic-bezier(.2,.72,.25,1)', fill: 'forwards' });
+  setTimeout(() => { img.remove(); if (token === app.token) spawnRing(layer, tx, ty, 34, '#ffe9a8', 260); }, 316);
+}
+async function playDealAnimation(g, token) {
+  const seats = ['A', 'B', 'C', 'D', 'E', 'F'];
+  const pace = Math.max(0, app.dealPaceMs ?? 125);
+  await wait(360);
+  if (app.game !== g || token !== app.token) return false;
+  let index = 0;
+  for (let round = 0; round < 4; round++) {
+    for (const seatId of seats) {
+      if (app.game !== g || token !== app.token) return false;
+      app.dealing.counts[seatId] = (app.dealing.counts[seatId] || 0) + 1;
+      app.dealing.deckLeft = Math.max(0, app.dealing.deckLeft - 1);
+      app.dealing.dealt++;
+      if (seatId === 'C') app.dealing.humanNew = true;
+      renderGame();
+      spawnDealCard(seatId, token, index++);
+      await wait(pace);
+    }
+  }
+  await wait(360);
+  if (app.game !== g || token !== app.token) return false;
+  return true;
+}
 async function startGame() {
   if (app.selectedHeroes.length !== 5) { toast('请先选满 5 位伙伴'); return; }
   if (app.boxKinds.length !== 3) { toast('妙妙盒需要选择 3 张牌'); return; }
@@ -1142,14 +1403,22 @@ async function startGame() {
     renderGame();
   };
   app.openingBusy = true;
+  app.dealing = { active: true, counts: { A: 0, B: 0, C: 0, D: 0, E: 0, F: 0 }, deckLeft: 148, dealt: 0, humanNew: false };
   showView('game');
-  // 开场白：有 LLM 时并行请求，否则立即使用本地台词
+  // 开场白请求与发牌并行；发牌结束前绝不启动首回合。
   const aiPlayers = g.players.filter((p) => !p.isHuman);
-  let openers;
-  try {
-    if (app.ai.hasLLM()) openers = await Promise.all(aiPlayers.map(async (p) => ({ p, text: await app.ai.generateOpening(p.heroId, g) })));
-    else openers = aiPlayers.map((p) => ({ p, text: app.ai.generateOpening ? '' : '' }));
-  } catch { openers = aiPlayers.map((p) => ({ p, text: '' })); }
+  const openersPromise = (async () => {
+    try {
+      if (app.ai.hasLLM()) return await Promise.all(aiPlayers.map(async (p) => ({ p, text: await app.ai.generateOpening(p.heroId, g) })));
+      return aiPlayers.map((p) => ({ p, text: '' }));
+    } catch { return aiPlayers.map((p) => ({ p, text: '' })); }
+  })();
+  const dealt = await playDealAnimation(g, token);
+  if (app.game !== g || token !== app.token) return;
+  if (!dealt) return;
+  app.dealing = null;
+  renderGame();
+  const openers = await openersPromise;
   if (app.game !== g || token !== app.token) return;
   app.openingBusy = false;
   // 本地开场白从 ai.js 取不到时，这里直接用对象生成
@@ -1213,7 +1482,7 @@ async function handleAction(action, el) {
     }
     case 'pickbox-confirm': {
       if (app.ui.pickBoxSelected.length !== 3) { toast('请选择刚好 3 张牌'); break; }
-      app.boxKinds = [...app.ui.pickBoxSelected]; persistSelection(); app.ui.modal = null; renderPick(); toast('妙妙盒已调整：' + app.boxKinds.map(cardName).join(' / ')); break;
+      app.boxKinds = [...app.ui.pickBoxSelected]; persistSelection(); app.ui.modal = null; renderAll(); toast('妙妙盒已调整：' + app.boxKinds.map(cardName).join(' / ')); break;
     }
     case 'start-game': await startGame(); break;
     case 'open-rules': app.ui.modal = { type: 'rules', tab: el?.dataset?.tab || 'rules' }; renderModal(); break;
@@ -1244,6 +1513,48 @@ async function handleAction(action, el) {
       const p = (ask.options || []).find((o) => o.type === 'pass') || { type: 'pass' };
       app.ui.decision = null; g.resolveAsk(p); break;
     }
+    case 'decision-pick': {
+      const ask = findPendingHuman(); if (!ask || ask.type !== 'selective' || !g) break;
+      const opt = (ask.options || [])[Number(el.dataset.optionIndex)]; if (!opt) break;
+      app.ui.decision = null; g.resolveAsk(opt); break;
+    }
+    case 'identify-pick': {
+      const ask = findPendingHuman(); if (!ask || ask.type !== 'identify') break;
+      if (!(ask.options || []).some((o) => o.targetId === el.dataset.target)) break;
+      app.ui.identifyChoice = el.dataset.target; renderModal(); break;
+    }
+    case 'identify-confirm': {
+      const ask = findPendingHuman(); if (!ask || ask.type !== 'identify' || !g) break;
+      const opt = (ask.options || []).find((o) => o.targetId === app.ui.identifyChoice); if (!opt) break;
+      app.ui.identifyChoice = null; app.ui.identifyAskId = null; app.ui.identifyChat = null; g.resolveAsk(opt); break;
+    }
+    case 'identify-chat-target': {
+      const ask = findPendingHuman(); if (!ask || ask.type !== 'identify' || !g) break;
+      const st = ensureIdentifyChatState(ask, g); if (st.sending) break;
+      if (!g.alivePlayers.some((p) => p.id === el.dataset.target && !p.isHuman)) break;
+      st.targetId = el.dataset.target; renderModal();
+      if (!app.mobileUi) { const inp = $('#identify-chat-input'); if (inp && !inp.disabled) inp.focus(); }
+      break;
+    }
+    case 'identify-chat-send': await sendIdentifyChat(); break;
+    case 'decision-pay-card': {
+      const ask = findPendingHuman(); if (!ask || ask.type !== 'pay_discard' || !g) break;
+      const opt = (ask.options || []).find((o) => o.cardId === el.dataset.uid); if (!opt) break;
+      app.ui.decision = null; g.resolveAsk(opt); break;
+    }
+    case 'decision-pick-card': {
+      const ask = findPendingHuman(); if (!ask || ask.type !== 'multi_extra' || !g) break;
+      const st = app.ui.decision; const uid = el.dataset.uid; if (!st || st.askId !== ask.requestId) break;
+      st.cardUid = uid;
+      const first = (ask.options || []).find((o) => o.type === 'multi' && o.cardId === uid);
+      st.targetId = first?.targetId || null;
+      renderGame(); break;
+    }
+    case 'decision-pick-target': {
+      const ask = findPendingHuman(); if (!ask || ask.type !== 'multi_extra' || !g) break;
+      const st = app.ui.decision; if (!st || st.askId !== ask.requestId) break;
+      st.targetId = el.dataset.target; renderGame(); break;
+    }
     case 'decision-card': {
       const ask = findPendingHuman(); if (!ask || !isDecisionAsk(ask) || !g) break;
       app.ui.decision = { askId: ask.requestId, open: true, optIndex: Number(el.dataset.optIndex) };
@@ -1251,6 +1562,23 @@ async function handleAction(action, el) {
     }
     case 'decision-confirm': {
       const ask = findPendingHuman(); if (!ask || !isDecisionAsk(ask) || !g) break;
+      if (ask.type === 'multi_extra') {
+        const availMulti = (ask.options || []).filter((o) => o.type === 'multi');
+        if (!availMulti.length) break;
+        let st = app.ui.decision;
+        if (!st || st.askId !== ask.requestId) st = app.ui.decision = { askId: ask.requestId, open: false, cardUid: null, targetId: null };
+        if (!st.open) {
+          st.open = true;
+          if (!st.cardUid) st.cardUid = availMulti[0].cardId;
+          const tops = availMulti.filter((o) => o.cardId === st.cardUid);
+          if (!tops.some((o) => o.targetId === st.targetId)) st.targetId = tops[0]?.targetId || null;
+          renderGame(); break;
+        }
+        const sel = availMulti.find((o) => o.cardId === st.cardUid && o.targetId === st.targetId);
+        if (sel) { app.ui.decision = null; g.resolveAsk(sel); }
+        else renderDecisionBar(g);
+        break;
+      }
       const avail = (ask.options || []).map((o, i) => ({ o, i })).filter(({ o }) => o.type !== 'pass');
       if (!avail.length) break;
       if (avail.length === 1) { const chosen = avail[0].o; app.ui.decision = null; g.resolveAsk(chosen); break; }
@@ -1282,6 +1610,14 @@ async function handleAction(action, el) {
     case 'mention-pick': pickMention(el.dataset.name); break;
     case 'quick': await sendChat(el.dataset.quick); break;
     case 'send-chat': await sendChat(); break;
+    case 'toggle-mobile-chat': {
+      if (!app.mobileUi) break;
+      const open = document.body.classList.toggle('mobile-chat-open');
+      const mb = $('#btn-mobile-chat'); if (mb) mb.textContent = open ? '收起聊天' : '聊天';
+      hideSeatSkillTip();
+      if (open) setTimeout(() => { const list = $('#review-list'); if (list) list.scrollTop = list.scrollHeight; }, 30);
+      break;
+    }
     case 'abandon-game': app.ui.modal = { type: 'confirm-abandon' }; renderModal(); break;
     case 'confirm-abandon': leaveToHome(); break;
     case 'result-again': app.ui.modal = null; await startGame(); break;
@@ -1300,11 +1636,22 @@ function bindEvents() {
     if (seat) { onSeatClick(seat.dataset.seat); return; }
     if (!e.target.closest?.('#mention-pop') && e.target.id !== 'chat-input') hideMentionPop();
   });
-  document.addEventListener('input', (e) => { if (e.target.id === 'chat-input') { app.chatDraft = e.target.value; updateMentionPop(); } });
+  document.addEventListener('input', (e) => {
+    if (e.target.id === 'chat-input') { app.chatDraft = e.target.value; updateMentionPop(); }
+    else if (e.target.id === 'identify-chat-input') {
+      const st = app.ui.identifyChat;
+      if (st) {
+        st.draft = e.target.value;
+        const btn = document.querySelector('.identify-chat-send');
+        if (btn) btn.disabled = st.sending || !st.draft.trim();
+      }
+    }
+  });
   document.addEventListener('click', (e) => { if (e.target.id === 'chat-input') updateMentionPop(); });
   document.addEventListener('mouseover', (e) => {
     if (app.view !== 'game' || app.ui.modal) return;
     const seat = e.target.closest?.('.seat[data-seat-click]');
+    if (isChoosingTarget()) { hideSeatSkillTip(); return; }
     if (seat) showSeatSkillTip(seat);
   });
   document.addEventListener('mouseout', (e) => {
@@ -1312,7 +1659,12 @@ function bindEvents() {
     if (seat && !seat.contains(e.relatedTarget)) hideSeatSkillTip();
   });
   window.addEventListener('resize', layoutAllStages);
+  window.addEventListener('orientationchange', () => { layoutAllStages(); setTimeout(layoutAllStages, 180); setTimeout(layoutAllStages, 520); });
+  window.visualViewport?.addEventListener('resize', layoutAllStages);
   document.addEventListener('keydown', (e) => {
+    if (document.activeElement?.id === 'identify-chat-input') {
+      if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); sendIdentifyChat(); return; }
+    }
     if (document.activeElement?.id === 'chat-input') {
       const pop = $('#mention-pop'); const st = app.ui.mention;
       if (pop && !pop.classList.contains('hidden') && st) {
@@ -1346,7 +1698,7 @@ async function boot() {
     if (cfg.hasServerKey && !hadSaved) { app.ai.updateSettings({ ...app.ai.settings, useServer: true, baseUrl: cfg.baseUrl || app.ai.settings.baseUrl, model: cfg.model || app.ai.settings.model }); }
   } catch (e) { /* 静态打开时没有 /api/config，也不影响 */ }
   bindEvents();
-  renderPick(); updateBadges(); updateTyping(); showView('home');
+  renderPick(); updateBadges(); updateTyping(); layoutAllStages(); showView('home');
   // 如果上一次会话留下了 AI 输入，恢复提示
   if (app.chatDraft) { const inp = $('#chat-input'); if (inp) inp.value = app.chatDraft; }
 }
