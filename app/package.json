@@ -1,0 +1,12 @@
+{
+  "name": "train-party-recreation",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "《崩坏：星穹铁道》列车贪吃派对 本地复刻版（可接入 OpenAI 兼容 LLM 驱动 AI 对手）",
+  "scripts": {
+    "start": "node server.mjs",
+    "dev": "node server.mjs",
+    "test": "node tests/sim.mjs"
+  }
+}

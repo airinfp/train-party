@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>列车贪吃派对 · 本地复刻版</title>
+  <link rel="icon" href="/assets/favicon.ico">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<div id="app">
+  <!-- ===== 大厅 ===== -->
+  <section class="screen home-screen" id="screen-home">
+    <div class="start-stage home-stage" id="home-stage">
+      <div class="home-backdrop" aria-hidden="true"></div>
+      <div class="home-ui">
+        <div class="start-profile home-profile">
+          <b>开拓者</b><small>UID: LOCAL</small><em id="home-ai-badge" class="badge-dot">本地</em>
+        </div>
+        <div class="entry-side-actions">
+          <button class="home__button home__side home__side--partner" data-action="open-rules" data-tab="heroes" aria-label="伙伴列表">
+            <span class="home__button-art"><span class="home__button-surface">
+              <img class="home__button-bg" src="/assets/ui/official/home_partner.png" alt=""><img class="home__button-bg home__button-bg--hover" src="/assets/ui/official/home_partner_hover.png" alt="">
+              <span class="home__side-label">伙伴列表</span>
+            </span></span>
+          </button>
+          <button class="home__button home__side home__side--codex" data-action="open-rules" data-tab="cards" aria-label="图鉴">
+            <span class="home__button-art"><span class="home__button-surface">
+              <img class="home__button-bg" src="/assets/ui/official/home_codex.png" alt=""><img class="home__button-bg home__button-bg--hover" src="/assets/ui/official/home_codex_hover.png" alt="">
+              <span class="home__side-label">图鉴</span>
+            </span></span>
+          </button>
+        </div>
+        <button class="home__button home__start" data-action="go-pick" id="btn-go-pick" aria-label="开启对局">
+          <span class="home__button-art"><span class="home__button-surface">
+            <img class="home__button-bg" src="/assets/ui/official/home_start.png" alt=""><img class="home__button-bg home__button-bg--hover" src="/assets/ui/official/home_start_hover.png" alt="">
+          </span></span>
+        </button>
+        <div class="home__disclaimer">当前为测试版本，对白和互动基于AI生成，不代表官方立场及最终品质</div>
+      </div>
+      <div class="start-local-tools home-local-tools">
+        <button class="round-icon-btn" data-action="open-settings" title="AI 与 API 设置" aria-label="AI 与 API 设置"><span class="round-glyph ai">AI</span></button>
+        <button class="round-icon-btn" data-action="open-rules" title="规则与图鉴" aria-label="规则与图鉴"><span class="round-glyph">?</span></button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== 邀请伙伴 ===== -->
+  <section class="screen pick-screen hidden" id="screen-pick">
+    <div class="start-stage pick-stage" id="pick-stage">
+      <div class="pick-backdrop" aria-hidden="true"></div>
+      <div class="pick-local-tools">
+        <button class="round-icon-btn" data-action="open-settings" title="AI 与 API 设置" aria-label="AI 与 API 设置"><span class="round-glyph ai">AI</span></button>
+        <button class="round-icon-btn" data-action="open-rules" title="规则与图鉴" aria-label="规则与图鉴"><span class="round-glyph">?</span></button>
+      </div>
+      <main class="page-pick">
+        <div class="start-profile pick-profile">
+          <button class="round-back" data-action="go-home" aria-label="返回大厅" title="返回大厅">
+            <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M13.5 8.5 5.5 16l8 7.5M5.5 16h11c6.2 0 9.8 3.1 10.7 8.5" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+          <div class="pick-profile-text"><b>开拓者</b><small>UID: LOCAL</small></div>
+        </div>
+        <section class="panel panel--invite" aria-label="邀请伙伴">
+          <h2 class="invite__title">邀请伙伴</h2>
+          <div id="roster">
+            <div class="invite__row invite__row--1" id="roster-row-1"></div>
+            <div class="invite__row invite__row--2" id="roster-row-2"></div>
+          </div>
+        </section>
+        <section class="panel panel--team" aria-label="已邀伙伴">
+          <h2 class="team__title">已邀伙伴</h2>
+          <div class="team__count"><span class="team__count-text"><span class="team__count-cur" id="invited-count">0</span><span class="team__count-max">/5</span></span></div>
+          <div class="team__row" id="invited-row"></div>
+        </section>
+        <div class="footer-actions">
+          <button class="footer-actions__btn footer-actions__btn--deck" data-action="open-box" aria-label="调整妙妙盒">
+            <img class="fa-img fa-normal" src="/assets/ui/official/pick_deck.png" alt=""><img class="fa-img fa-hover" src="/assets/ui/official/pick_deck_hover.png" alt="">
+            <span>调整妙妙盒</span><small id="pick-box-preview"></small>
+          </button>
+          <button class="footer-actions__btn footer-actions__btn--start is-disabled" data-action="start-game" id="btn-start-game" disabled aria-disabled="true">
+            <img class="fa-img fa-normal" src="/assets/ui/official/pick_start_disabled.png" alt=""><img class="fa-img fa-hover" src="/assets/ui/official/pick_start_disabled_hover.png" alt="">
+            <span>进入对局</span>
+          </button>
+        </div>
+        <div class="disclaimer">当前为测试版本，对白和互动基于AI生成，不代表官方立场及最终品质</div>
+      </main>
+    </div>
+  </section>
+
+  <!-- ===== 对局 ===== -->
+  <section class="screen game-screen hidden" id="screen-game">
+    <div class="game-bg"></div>
+    <div class="game-stage" id="game-stage">
+    <header class="game-top">
+      <div class="game-user"><b>开拓者</b><small>本地复刻版 · 种子 <span id="game-seed">—</span></small></div>
+      <div class="game-top-actions">
+        <button class="pill-btn" data-action="open-rules">规则 / 图鉴</button>
+        <button class="pill-btn" data-action="open-settings">AI 设置 <span id="game-ai-badge" class="badge-dot">本地</span></button>
+        <button class="pill-btn danger" data-action="abandon-game">退出</button>
+      </div>
+    </header>
+
+    <div class="game-layout">
+      <div class="table-area" id="table-area">
+        <div class="deck-badge"><span class="deck-ico">▣</span><span>剩余卡牌</span><b id="deck-count">124</b></div>
+        <div class="turn-badge" id="turn-badge">准备开局…</div>
+        <div class="rule-badge hidden" id="rule-badge"></div>
+
+        <div class="seat seat-A" data-seat="A"></div>
+        <div class="seat seat-B" data-seat="B"></div>
+        <div class="seat seat-C seat-human" data-seat="C"></div>
+        <div class="seat seat-D" data-seat="D"></div>
+        <div class="seat seat-E" data-seat="E"></div>
+        <div class="seat seat-F" data-seat="F"></div>
+
+        <div class="table-center">
+          <div class="table-banner" id="table-banner"></div>
+          <div class="table-oval">
+            <div class="played-card-wrap" id="played-card-wrap"></div>
+            <div class="table-logo" id="table-logo"><span>列车贪吃派对</span><small>等待出牌…</small></div>
+          </div>
+          <div class="table-log-line" id="table-log-line"></div>
+        </div>
+
+        <div class="hand-zone" id="hand-zone">
+          <div class="hand-cards" id="hand-cards"></div>
+          <div class="hand-hint" id="hand-hint"></div>
+        </div>
+
+        <div class="human-skills">
+          <button class="round-skill" data-action="open-box" id="btn-box" title="妙妙盒：额外牌槽"><span class="skill-badge" id="box-count">3</span><img class="skill-ico-img" src="/assets/ui/card_back.png" alt=""><small>妙妙盒</small></button>
+          <button class="round-skill" data-action="open-ally" id="btn-ally-skill" title="搭伙技"><img class="skill-ico-img ally" src="/assets/ui/ally_icon.png" alt=""><small>搭伙技</small></button>
+        </div>
+        <div class="partner-bar" id="partner-bar"></div>
+      </div>
+
+      <aside class="review-panel">
+        <div class="review-title">✦ 对话回顾 ✦</div>
+        <div class="review-list" id="review-list"></div>
+        <div class="typing-line" id="typing-line"></div>
+      </aside>
+    </div>
+
+    <div class="chat-dock" id="chat-dock">
+      <div class="quick-row" id="quick-row">
+        <button class="quick-chip" data-quick="@{cur} 手下留情呀，别盯着我打！">求放过</button>
+        <button class="quick-chip" data-quick="@{first} 要不要和我搭伙？我们一起走到最后。">邀请搭伙</button>
+        <button class="quick-chip" data-quick="先集火小点心最少的那位，怎么样？">集火残血</button>
+        <button class="quick-chip" data-quick="@{cur} 你刚才那一手，我记下了。">放句狠话</button>
+      </div>
+      <div class="mention-pop hidden" id="mention-pop" role="listbox" aria-label="@ 指定角色"></div>
+      <div class="chat-row">
+        <div class="chat-avatar"><img src="/assets/heroes/trailblazer_female.png" alt="开拓者"></div>
+        <input id="chat-input" type="text" maxlength="140" autocomplete="off" placeholder="随时发言，输入 @角色名 指定对象，例如：@银狼 别拿我的牌啦！">
+        <button class="send-btn" id="btn-send-chat" data-action="send-chat">发送</button>
+      </div>
+    </div>
+    <div class="decision-bar hidden" id="decision-bar" role="dialog" aria-live="polite" aria-label="响应决策"></div>
+    <div class="game-footer">本地复刻版 · 对局规则本地运算 · 对手出牌与对白由 AI 生成，不代表官方立场 · 非官方产品</div>
+    </div>
+  </section>
+
+  <!-- ===== 弹层 ===== -->
+  <div id="fx-layer" class="fx-layer" aria-hidden="true"></div>
+  <div id="modal-layer" class="modal-layer hidden">
+    <div class="modal-backdrop" data-action="close-modal"></div>
+    <div class="modal-card" id="modal-card" role="dialog" aria-modal="true"></div>
+  </div>
+  <div id="toast" class="toast hidden"></div>
+  <div id="ai-thinking" class="ai-thinking hidden"><span class="spinner"></span><span id="ai-thinking-text">AI 正在思考…</span></div>
+  <div id="seat-skill-tip" class="seat-skill-tip hidden" role="tooltip"></div>
+</div>
+<script type="module" src="/js/app.js"></script>
+</body>
+</html>

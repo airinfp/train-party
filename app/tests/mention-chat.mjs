@@ -1,0 +1,13 @@
+﻿import { chromium } from 'file:///C:/Users/airinfp/.dsh/profiles/desktop/node_modules/playwright-core/index.mjs';
+const browser=await chromium.launch({executablePath:'C:/Users/airinfp/AppData/Local/ms-playwright/chromium-1248/chrome-win64/chrome.exe',headless:true});
+const page=await browser.newPage({viewport:{width:1440,height:900}});const errs=[];page.on('pageerror',e=>errs.push(e.message));
+await page.goto('http://127.0.0.1:4173/?pace=0',{waitUntil:'networkidle'});await page.evaluate(()=>localStorage.clear());await page.reload({waitUntil:'networkidle'});await page.waitForTimeout(320);await page.locator('#btn-go-pick').click();await page.waitForTimeout(250);await page.locator('#btn-start-game').click();await page.waitForSelector('#screen-game:not(.hidden)');await page.waitForTimeout(600);
+const input=page.locator('#chat-input');await input.click();await input.type('@');await page.waitForTimeout(150);
+console.log('mention pop items @:',await page.locator('#mention-pop .mention-item').count(),'visible',await page.locator('#mention-pop').evaluate(el=>!el.classList.contains('hidden')));
+await page.screenshot({path:'train-party/shots/ui-14-mention-pop.png'});
+await input.type('流');await page.waitForTimeout(120);console.log('filtered:',await page.locator('#mention-pop .mention-item').allInnerTexts());
+await page.keyboard.press('Enter');await page.waitForTimeout(100);console.log('after select value:',JSON.stringify(await input.inputValue()));
+await input.type('待会儿帮我一把！');await page.keyboard.press('Enter');await page.waitForTimeout(900);
+const msgs=await page.evaluate(()=>window.__trainParty.game.messages.slice(-4).map(m=>m.name+'：'+m.text));console.log('messages:',JSON.stringify(msgs));
+const kid=await page.evaluate(()=>{const g=window.__trainParty.game;return {deck:g.deck.length,recipe:Object.fromEntries(Object.entries(g.deck.reduce((a,c)=>(a[c.kind]=(a[c.kind]||0)+1,a),{}))),total:148-24+g.deck.length,llm:window.__trainParty.ai.hasLLM()}});console.log('deck',JSON.stringify(kid));
+console.log('ERRORS',JSON.stringify(errs));await browser.close();

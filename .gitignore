@@ -1,0 +1,10 @@
+# 本机浏览器配置与会话数据（绝不提交）
+profile/
+app/.env
+app/server*.log
+**/node_modules/
+**/.DS_Store
+
+# 原始录屏取证材料体积过大且含账号画面，不进入发布仓库；
+# 已整理出的游戏美术在 app/public/assets/，原版文案在 app/public/js/official.js，运行截图在 shots/。
+recording/

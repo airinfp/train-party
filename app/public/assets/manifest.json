@@ -1,0 +1,35 @@
+{
+ "heroes": [
+  "aventurine.png",
+  "blade.png",
+  "danheng.png",
+  "evernight.png",
+  "firefly.png",
+  "guiji.png",
+  "huohua.png",
+  "kafka.png",
+  "march7th.png",
+  "silverwolf.png",
+  "sparkle.png",
+  "sunday.png",
+  "trailblazer_female.png",
+  "trailblazer_male.png",
+  "yaoguang.png"
+ ],
+ "cards": [
+  "cake.png",
+  "cookie_shower.png",
+  "cute_escape.png",
+  "devour_storm.png",
+  "eat.png",
+  "feast.png",
+  "foodie_duel.png",
+  "grab.png",
+  "guard.png",
+  "hearty_eat.png",
+  "multi_eat.png",
+  "selective_eat.png",
+  "surprise_box.png"
+ ],
+ "generated": 28
+}
